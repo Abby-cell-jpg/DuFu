@@ -1,0 +1,120 @@
+name: 发布杜府协作版
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 生成协作版网页
+        run: |
+          mkdir -p site
+          cp shared-config.js site/shared-config.js
+          curl -fsSL 'https://dufu-offline.cheekyguppy22.chatgpt.site/dufu.html' -o source.html
+          python3 - <<'PY'
+          from pathlib import Path
+
+          html = Path("source.html").read_text(encoding="utf-8")
+          start = html.index("var j6e=Q6e.tables")
+          end = html.index("var Qz=", start)
+          runtime = """
+          let j6e, version = null, queue = Promise.resolve();
+          async function rpc(name, body) {
+            const cfg = window.DUFU_SHARED;
+            if (!cfg?.url || !cfg.publishableKey) throw Error("请填写 shared-config.js");
+            const response = await fetch(new URL("/rest/v1/rpc/" + name, cfg.url), {
+              method: "POST",
+              headers: {apikey: cfg.publishableKey, "Content-Type": "application/json"},
+              body: JSON.stringify(body),
+              cache: "no-store"
+            });
+            if (!response.ok) throw Error("无法访问共享档案，请检查 Supabase 配置");
+            return response.json();
+          }
+          function schedule(task) {
+            const result = queue.then(task);
+            queue = result.catch(() => {});
+            return result;
+          }
+          function apply(snapshot) {
+            if (!snapshot) return false;
+            j6e = snapshot.archive;
+            version = snapshot.version;
+            return true;
+          }
+          var $z = {
+            $transaction(callback) {
+              return schedule(async () => {
+                if (version === null &&
+                    !apply(await rpc("dufu_read", {known_version: null}))) {
+                  throw Error("请先在 Supabase 执行初始化 SQL");
+                }
+                const archive = structuredClone(j6e);
+                const {tx, wasChanged} = HPt(archive);
+                const result = await callback(tx);
+                if (wasChanged()) {
+                  archive.auditLog = [];
+                  const saved = await rpc("dufu_save", {
+                    expected_version: version, next_archive: archive
+                  });
+                  if (saved === null) throw Error("其他人已保存。请关闭编辑窗口，等页面更新后重试。");
+                  j6e = archive;
+                  version = saved;
+                }
+                return result;
+              });
+            }
+          };
+          const readyToRefresh = () => !document.hidden && !Qc.getState().busy &&
+            !document.querySelector("dialog[open]") &&
+            !document.activeElement?.matches("input, textarea, select");
+          let refreshing = false;
+          setInterval(async () => {
+            if (refreshing || version === null || !readyToRefresh()) return;
+            refreshing = true;
+            try {
+              const updated = await schedule(async () => {
+                const snapshot = await rpc("dufu_read", {known_version: version});
+                return readyToRefresh() && apply(snapshot);
+              });
+              if (updated) Qc.setState({data: await Vz()});
+            } catch {
+              // 下次检查时重试。
+            } finally {
+              refreshing = false;
+            }
+          }, 5000);
+          """
+          html = html[:start] + runtime + html[end:]
+          html = html.replace("</head>", '<script src="./shared-config.js"></script></head>', 1)
+          old = "return await tze(r.action,r.data)"
+          assert html.count(old) == 1
+          html = html.replace(
+              old, 'if(r.action==="restore")throw Error("请在 Supabase 恢复档案");' + old, 1
+          )
+          start = html.index(',location.protocol!=="file:"&&(0,sp.jsx)("a",{className:"portable-download')
+          end = html.index(']}):(0,sp.jsx)("main"', start)
+          html = html[:start] + html[end:]
+          start = html.index("Vz().then(n).catch(()=>i(")
+          end = html.index("),()=>{removeEventListener", start)
+          html = html[:start] + "Vz().then(n).catch(error=>i(error.message))" + html[end+1:]
+          Path("site/index.html").write_text(html, encoding="utf-8")
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: publish
+        uses: actions/deploy-pages@v4
