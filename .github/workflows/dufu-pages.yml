@@ -22,6 +22,7 @@ jobs:
         run: |
           mkdir -p site
           cp shared-config.js site/shared-config.js
+          cp household-register.html site/household-register.html
           curl -fsSL 'https://dufu-offline.cheekyguppy22.chatgpt.site/dufu.html' -o source.html
           python3 - <<'PY'
           from pathlib import Path
@@ -110,6 +111,8 @@ jobs:
           start = html.index("Vz().then(n).catch(()=>i(")
           end = html.index("),()=>{removeEventListener", start)
           html = html[:start] + "Vz().then(n).catch(error=>i(error.message))" + html[end+1:]
+          register_nav = '<script>new MutationObserver(() => { const nav = document.querySelector("#root aside.sidebar nav"); if (!nav || nav.querySelector("[data-register-link]")) return; const link = document.createElement("a"); link.href = "./household-register.html"; link.dataset.registerLink = ""; link.textContent = "内宅名册"; nav.append(link); }).observe(document.getElementById("root"), {childList: true, subtree: true});</script>'
+          html = html.replace("</body></html>", register_nav + "</body></html>", 1)
           Path("site/index.html").write_text(html, encoding="utf-8")
           PY
       - uses: actions/configure-pages@v5
