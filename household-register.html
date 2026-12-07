@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>内宅名册 · 杜府</title>
+  <style>
+    body { margin: 0; background: #f5efe3; color: #30261f; font: 16px/1.6 system-ui; }
+    main { max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    h1, h2 { font-family: serif; }
+    a { color: #783e32; }
+    nav { display: flex; gap: .5rem; margin-bottom: 1rem; }
+    form, li { background: #fffaf0; border: 1px solid #d7c8b2; padding: 1rem; margin-bottom: .75rem; }
+    label { display: block; margin: .5rem 0; }
+    input, textarea { display: block; box-sizing: border-box; width: 100%; padding: .4rem; font: inherit; }
+    button { padding: .45rem .9rem; border: 1px solid #783e32; background: #fffaf0; color: #783e32; font: inherit; cursor: pointer; }
+    button[type="submit"], button[aria-pressed="true"] { background: #783e32; color: white; }
+    button:disabled { opacity: .55; }
+    ul { padding: 0; list-style: none; }
+    li { white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <a href="./#/household">返回内宅管理</a>
+  <h1>内宅名册</h1>
+  <nav aria-label="名册栏目">
+    <button type="button" data-tab="staff" aria-pressed="true">人员配置</button>
+    <button type="button" data-tab="pets" aria-pressed="false">宠物档案</button>
+  </nav>
+  <section id="staff">
+    <h2>内宅当值</h2>
+    <div id="staff-list"></div>
+  </section>
+  <section id="pets" hidden>
+    <h2>登记宠物</h2>
+    <form id="pet-form">
+      <label>名字<input name="name" required maxlength="40"></label>
+      <label>种类<input name="species" required maxlength="40"></label>
+      <label>备注<textarea name="notes" maxlength="300" rows="2"></textarea></label>
+      <button type="submit">登记</button>
+    </form>
+    <h2>在册宠物</h2>
+    <ul id="pet-list"></ul>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script src="./shared-config.js"></script>
+<script>
+  const staffList = document.querySelector("#staff-list");
+  const petList = document.querySelector("#pet-list");
+  const petForm = document.querySelector("#pet-form");
+  const status = document.querySelector("#status");
+  const config = window.DUFU_SHARED;
+
+  async function api(table, query, options = {}) {
+    if (!config?.url || !config.publishableKey) throw Error("请检查 shared-config.js。");
+    const url = new URL("/rest/v1/" + table, config.url);
+    if (query) url.search = new URLSearchParams(query).toString();
+    const response = await fetch(url, {
+      method: options.method || "GET",
+      headers: {
+        apikey: config.publishableKey,
+        "Content-Type": "application/json",
+        Prefer: options.returnRows ? "return=representation" : "return=minimal"
+      },
+      body: options.data ? JSON.stringify(options.data) : undefined,
+      cache: "no-store"
+    });
+    if (!response.ok) throw Error("请求未完成，请检查网络或 Supabase 的表权限。");
+    if (!options.method || options.returnRows) return response.json();
+  }
+
+  function staffCard(row) {
+    const form = document.createElement("form");
+    form.innerHTML = '<h3></h3><p></p><label>人数<input name="headcount" type="number" min="0" max="200" required></label><label>当值名单<textarea name="roster" maxlength="300" rows="2"></textarea></label><button type="submit">保存</button> <span role="status"></span>';
+    form.querySelector("h3").textContent = row.role;
+    form.querySelector("p").textContent = row.duty;
+    form.elements.headcount.value = row.headcount;
+    form.elements.roster.value = row.roster;
+    const notice = form.querySelector("span");
+    const button = form.querySelector("button");
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        const changed = await api("dufu_staff", {
+          role: "eq." + row.role, revision: "eq." + row.revision
+        }, {
+          method: "PATCH", returnRows: true,
+          data: {
+            headcount: Number(form.elements.headcount.value),
+            roster: form.elements.roster.value.trim(),
+            revision: row.revision + 1
+          }
+        });
+        if (!changed.length) {
+          notice.textContent = "有人先保存了。请复制你填写的内容，再刷新查看最新名单。";
+          return;
+        }
+        row.revision = changed[0].revision;
+        notice.textContent = "已保存。";
+      } catch (error) {
+        notice.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return form;
+  }
+
+  async function refreshPets() {
+    const rows = await api("dufu_pets", {
+      select: "name,species,notes", order: "created_at.desc"
+    });
+    petList.replaceChildren(...rows.map(pet => {
+      const li = document.createElement("li");
+      li.textContent = pet.name + " · " + pet.species +
+        (pet.notes ? "\n" + pet.notes : "");
+      return li;
+    }));
+    if (!rows.length) {
+      const li = document.createElement("li");
+      li.textContent = "暂时还没有宠物档案。";
+      petList.append(li);
+    }
+  }
+
+  petForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = petForm.querySelector("button");
+    button.disabled = true;
+    try {
+      const pet = Object.fromEntries(
+        [...new FormData(petForm)].map(([key, value]) => [key, value.trim()])
+      );
+      if (!pet.name || !pet.species) throw Error("请填写宠物名字和种类。");
+      await api("dufu_pets", null, { method: "POST", data: pet });
+      petForm.reset();
+      status.textContent = "宠物已登记。";
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    } finally {
+      button.disabled = false;
+    }
+    refreshPets().catch(error => { status.textContent = error.message; });
+  });
+
+  document.querySelectorAll("[data-tab]").forEach(button => {
+    button.addEventListener("click", () => {
+      document.querySelector("#staff").hidden = button.dataset.tab !== "staff";
+      document.querySelector("#pets").hidden = button.dataset.tab !== "pets";
+      document.querySelectorAll("[data-tab]").forEach(tab => {
+        tab.setAttribute("aria-pressed", String(tab === button));
+      });
+      status.textContent = "";
+      if (button.dataset.tab === "pets") {
+        refreshPets().catch(error => { status.textContent = error.message; });
+      }
+    });
+  });
+
+  api("dufu_staff", { order: "sort_order.asc" })
+    .then(rows => staffList.replaceChildren(...rows.map(staffCard)))
+    .catch(error => { status.textContent = error.message; });
+
+  setInterval(() => {
+    if (!document.hidden && !document.querySelector("#pets").hidden) {
+      refreshPets().catch(error => { status.textContent = error.message; });
+    }
+  }, 5000);
+</script>
+</body>
+</html>
