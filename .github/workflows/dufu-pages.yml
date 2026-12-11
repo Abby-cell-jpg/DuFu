@@ -112,7 +112,9 @@ jobs:
           end = html.index("),()=>{removeEventListener", start)
           html = html[:start] + "Vz().then(n).catch(error=>i(error.message))" + html[end+1:]
           register_nav = '<script>new MutationObserver(() => { const nav = document.querySelector("#root aside.sidebar nav"); if (!nav || nav.querySelector("[data-register-link]")) return; const link = document.createElement("a"); link.href = "./household-register.html"; link.dataset.registerLink = ""; link.textContent = "内宅名册"; nav.append(link); }).observe(document.getElementById("root"), {childList: true, subtree: true});</script>'
-          html = html.replace("</body></html>", register_nav + "</body></html>", 1)
+          before, closing, after = html.rpartition("</body></html>")
+          assert closing and not after.strip(), "找不到页面末尾的 HTML 结束标签"
+          html = before + register_nav + closing + after
           Path("site/index.html").write_text(html, encoding="utf-8")
           PY
       - uses: actions/configure-pages@v5
